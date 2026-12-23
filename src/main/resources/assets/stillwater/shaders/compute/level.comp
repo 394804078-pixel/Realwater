@@ -1,0 +1,78 @@
+// Evaluate the continuous volume field. The previous value is cached
+// in world-grid space, not screen space, so moving the camera never smears it.
+float rho(int k){
+    int j=addresses[k];
+    return j>0 ? min(10.,float(nodes[j].mass)/fixedScale) : 0.;
+}
+float sheetHeight(vec2 p,int y){
+    vec2 q=clamp(p*4.-.5,vec2(0.),vec2(126.999));
+    int i=bedKey(ivec2(q),y);
+    vec2 f=fract(q);
+    return mix(mix(film[i],film[i+1],f.x),mix(film[i+128],film[i+129],f.x),f.y);
+}
+void main(){
+    int id=int(gl_GlobalInvocationID.x)+1;
+    if(id>min(int(counter[5]+counter[6]),min(4*capacity,8388480))) return;
+    int k=nodes[id].key;
+    int dy=dims.x,dz=dy*dims.y;
+    float self=rho(k);
+    float crossSum=rho(k-1)+rho(k+1)+rho(k-dy)+rho(k+dy)+rho(k-dz)+rho(k+dz);
+    float value=.56*self+.07333333*crossSum;
+    ivec3 grid=coordinates(k)-2;
+    vec3 pos=vec3(grid)/float(res);
+    bool contact=grid.y>0 && grid.y<24*res && grid.y%res==0 &&
+        solidPoint(pos-vec3(0.,.1/res,0.)) && !solidPoint(pos+vec3(0.,.1/res,0.));
+    if(contact) {
+        float h=sheetHeight(pos.xz,grid.y/res);
+        float sheet=smoothstep(.006,.096,h)*(2.25+2.25*min(.86,h));
+        float thin=1.-smoothstep(1.,4.,rho(k+dy));
+        value=max(sheet,mix(value,min(value,sheet+.18),thin*.84*smoothstep(.08,.24,h)));
+    }
+    vec3 v=vec3(0.);
+    float count=0.;
+    bool complete=true;
+    for(int j=0;j<8;j++){
+        int adj=addresses[k-key(ivec3(j&1,(j>>1)&1,j>>2))];
+        if(adj<=0) complete=false;
+        if(adj<=0||adj>int(counter[5])) continue;
+        v+=faces[adj].original.xyz;
+        count+=1.;
+    }
+    if(count>0.) v/=count;
+    // Detached sheets otherwise vanish when the volume splat dips under
+    // the bulk isovalue. Widen only fast, airborne *clusters*. A lone
+    // particle cannot reach the threshold even at a grid corner.
+    if(value>.32 && value<4. && !solidPoint(pos-vec3(0.,1.3/res,0.))) {
+        float speed=max(smoothstep(1.6,5.8,length(v)),smoothstep(.8,3.7,v.y));
+        float rim=1.-smoothstep(1.6,4.,value);
+        value+=.965*speed*rim*smoothstep(.32,.96,value);
+    }
+    // Strengthen only supported falling sheets. Do not grow water through
+    // a wall or spread this contribution over a contact film.
+    float nappe=float(nodes[id].x.y)/fixedScale;
+    if(nappe>0. && complete && !contact && !solidPoint(pos)) {
+        float support=min(3.65,nappe+.38*value);
+        value=max(value,support);
+    }
+    // One byte of history per lattice point. Atomic deltas leave all
+    // adjacent bytes untouched (including for simultaneous negative deltas).
+    int word=k>>2;
+    uint shift=uint((k&3)*8);
+    uint old=(atomicAdd(history[word],0u)>>shift)&255u;
+    float prior=float(old)/24.;
+    float adapt=max(smoothstep(.12,1.95,length(v)),smoothstep(.35,2.7,abs(value-prior)));
+    float level=mix(clamp(prior,value-.86,value+.86),value,mix(.095,1.,adapt));
+    if(old==0u || value<.05) level=value;
+    if(old!=0u && value>.1 && length(v)<.18 && abs(value-prior)<.185) level=prior;
+    // A wet knot must have all eight incident dual cells. The contact
+    // filter can extend one knot into the outer halo. Taper it there so
+    // the end of the film stays closed, including at the domain boundary.
+    if(!complete) level=min(level,1.25);
+    uint now=uint(round(level*24.));
+    atomicAdd(history[word],(now-old)<<shift);
+    nodes[id].x=ivec2(floatBitsToInt(level),floatBitsToInt(v.x));
+    nodes[id].y=floatBitsToInt(v.yz);
+    nodes[id].z.x=floatBitsToInt(old==0u ? 0. : level-prior);
+    float airMass=float(nodes[id].z.y)/fixedScale;
+    nodes[id].z.y=floatBitsToInt(clamp(airMass/max(.38,self),0.,1.));
+}

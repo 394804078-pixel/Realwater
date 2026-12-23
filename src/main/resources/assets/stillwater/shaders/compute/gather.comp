@@ -1,0 +1,139 @@
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=counter[0]) return;
+    vec3 x=dst[i].pos.xyz;
+    vec3 center=x*res+1.5;
+    vec3 f=fract(center);
+    vec3 g=fract(center+.5);
+    ivec3 add=ivec3(f+.5)*ivec3(1,dims.x,dims.x*dims.y);
+    vec3 vel=vec3(0.), sum=vec3(0.);
+    vec3 gradient=vec3(0.), interfaceNormal=vec3(0.);
+    float density=0.;
+    vec4 trajectory=vec4(0.);
+    int k=key(ivec3(center));
+    for(int j=0;j<8;j++){
+        ivec3 off=ivec3(j&1,(j>>1)&1,j>>2);
+        int base=k+key(off);
+        bvec3 high=greaterThan(off,ivec3(0));
+        vec3 a=mix(1.-f,f,high);
+        vec3 b=mix(1.-g,g,high);
+        vec3 weight=b*a.yzx*a.zxy;
+        int ix=addresses[base+add.x], iy=addresses[base+add.y], iz=addresses[base+add.z];
+        vec3 sampleV=vec3(faces[ix].velocity.x,faces[iy].velocity.y,faces[iz].velocity.z);
+        vel+=sampleV*weight;
+        sum+=weight*vec3(greaterThan(ivec3(ix,iy,iz),ivec3(0)));
+        int centerID=addresses[base];
+        float m=faces[centerID].velocity.w;
+        if(centerID>0&&centerID<=int(counter[5]))
+            trajectory+=vec4(faces[centerID].original.xyz,1.)*(a.x*a.y*a.z);
+        density+=a.x*a.y*a.z*m;
+        vec3 basis=a.yzx*a.zxy*(vec3(off)*2.-1.);
+        gradient+=max(0.,m-7.0)*basis;
+        interfaceNormal+=min(8.,m)*basis;
+    }
+    vec3 incoming=dst[i].velocity.xyz;
+    vec3 v=incoming*flipRatio + vel/max(sum,vec3(.20));
+    // The free surface has incomplete support. Keep detached spray
+    // ballistic and bound the shift across opposing streams to one cell.
+    float ballistic=smoothstep(0.,.066,dst[i].last.w)*(1.-smoothstep(3.2,6.7,density));
+    v=mix(v,incoming,.92*ballistic);
+    vec3 slip=trajectory.xyz/max(.001,trajectory.w)-v;
+    float blend=smoothstep(1.3,5.,density)*smoothstep(.12,.65,length(v));
+    slip*=blend*min(1.,.95/max(.001,dt*float(res)*length(slip)));
+    dst[i].last.xyz=slip*(1.-ballistic);
+    // Approximate capillary cohesion from the gradient of the reconstructed
+    // volume fraction. No force in the bulk or on a fully detached drop.
+    float surface=smoothstep(.25,2.1,density)*(1.-smoothstep(3.5,6.6,density));
+    bool bed=solidPoint(x-vec3(0.,.87/float(res),0.));
+    // The free-surface cohesion term would pull a one-cell sheet into
+    // beads. On the bed only redistribute excess head while water is moving.
+    if(bed){
+        v.xz-=.019*interfaceNormal.xz*smoothstep(.17,1.35,length(v.xz));
+    } else {
+        // A thin nappe stretches under gravity. In-plane attraction makes
+        // it bead up. Retain cohesion mainly across its thickness, and
+        // damp transverse scatter against the shared transport field.
+        float fall=smoothstep(.65,3.6,-v.y)*smoothstep(.38,1.65,density)
+                  *(1.-smoothstep(4.2,7.5,density));
+        vec3 span=vec3(-v.z,0.,v.x);
+        span*=inversesqrt(.35+dot(span,span));
+        vec3 tension=interfaceNormal-fall*span*dot(span,interfaceNormal);
+        v+=.044*surface*(1.-.70*fall)*tension;
+        v+=.20*fall*dot(slip,span)*span;
+    }
+    float drag=1.-smoothstep(.4,3.,density);
+    // An exposed sheet carries much more momentum than sub-cell mist.
+    v/=1.+mix(.0036,.00145,smoothstep(.4,2.4,density))*length(v)*drag;
+    // Anti-clumping based on the gradient of excess local volume.
+    vec3 shift=-gradient*min(.018,.075/max(.0001,length(gradient)))/float(res);
+    vec3 corrected=x+shift;
+    if (!outside(corrected)&&!solidPoint(corrected)) dst[i].pos.xyz=corrected;
+    for(int j=0;j<3;j++) {
+        vec3 q=x;
+        q[j]+=sign(v[j])*.246/float(res);
+        if(solidPoint(q)) v[j]=0.;
+    }
+    // Tangential wall drag in the boundary layer. Thin fast sheets transfer
+    // more energy to the bed than the moving core of a deeper pool.
+    if(bed) {
+        float lateral=length(v.xz);
+        float shallow=1.-smoothstep(2.5,5.,density);
+        v.xz*=mix(.99,.90,smoothstep(.4,10.,lateral));
+        float hold=shallow*(1.-smoothstep(.085,.5,lateral));
+        v.xz*=1.-.53*hold;
+        dst[i].last.xyz*=1.-hold;
+        if(hold>.89 && abs(v.y)<.24) v=vec3(0.);
+    }
+    // Recover part of the normal kinetic energy lost in an unresolved
+    // impact. The dense core feeds a running bore. At an exposed edge a
+    // smaller share rolls upward into ballistic spray. Never accelerate
+    // quiet water or add particles. Do not replay the pre-impact trajectory.
+    float head=max(0.,-incoming.y);
+    float turn=v.y-incoming.y;
+    float impact=smoothstep(2.45,4.65,head)*smoothstep(1.25,3.4,turn);
+    if(impact>0. && (bed || density>1.15)){
+        float energy=max(0.,dot(incoming,incoming)-dot(v,v));
+        float budget=min(8.2,min(head,sqrt(energy)))*impact;
+        vec2 outflow=v.xz+.52*incoming.xz-.70*interfaceNormal.xz;
+        outflow*=inversesqrt(dot(outflow,outflow)+.25);
+        float rim=smoothstep(.48,1.55,density)*(1.-smoothstep(3.8,7.15,density));
+        float curl=smoothstep(.06,1.85,-dot(interfaceNormal.xz,outflow)-.55*interfaceNormal.y);
+        float crest=rim*(.37+.63*curl);
+        float breaker=smoothstep(.56,1.95,length(incoming.xz))*smoothstep(.19,.53,crest);
+        vec3 kick=vec3(outflow.x,0.,outflow.y)*(.076-.053*crest);
+        kick.y=.11+.79*crest;
+        // Bound the energy of the combined velocity, including its cross term.
+        vec3 turned=v+budget*kick;
+        // Only the exposed, obliquely impacting part of a crest can
+        // detach. Keep its launch velocity for a fraction of a second;
+        // it rejoins the pressure solve immediately on re-entry.
+        turned.y=mix(turned.y,max(turned.y,.89*budget),breaker);
+        if(breaker>.1 && budget>2.6)
+            dst[i].last.w=max(dst[i].last.w,.17*breaker);
+        float limit=dot(v,v)+.76*budget*budget;
+        v=turned*min(1.,sqrt(limit/max(.0001,dot(turned,turned))));
+        dst[i].last.xyz*=1.-impact;
+        // Integrate downward momentum delivered to each wet column. A
+        // fixed-point sum makes this independent of particle sort order.
+        int site=bedKey(ivec2(x.xz*4.),int(x.y));
+        if(groundMass[site]>0u)
+            atomicAdd(impactLoad[site],uint(round(256.*min(head,turn)*impact)));
+    }
+    // Air entrainment on sharp turns and breaking crests.
+    float speed=length(incoming);
+    float turbulent=smoothstep(.52,3.8,length(incoming-v))*smoothstep(1.65,7.,speed);
+    float exposed=1.-smoothstep(4.5,8.2,density);
+    float breaking=smoothstep(5.,14.,speed)*smoothstep(.9,3.8,abs(dot(v,interfaceNormal))/max(.5,length(interfaceNormal)));
+    float birth=exposed*(.46*turbulent+.055*breaking);
+    float aeration=dst[i].pos.w;
+    dst[i].pos.w=clamp(aeration+(1.-aeration)*birth,0.,1.);
+    // Carry a damped pressure estimate with the flow. In a resting pool the
+    // projection now converges towards hydrostatic pressure across frames.
+    int cell=addresses[gridKey(x)];
+    float seed=max(0.,min(p[cell],24.));
+    // Sub-grid speeds in a balanced column should dissipate instead of
+    // feeding an endless capillary oscillation. Leave the bulk motion alone.
+    float settled=1.-smoothstep(.022,.15,length(v));
+    v*=1.-.24*settled;
+    dst[i].velocity=vec4(v,seed*mix(.98,.18,smoothstep(.15,4.,length(v))));
+}

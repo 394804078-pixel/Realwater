@@ -1,0 +1,26 @@
+// Reuse exactly the coefficients used to build the pressure equation.
+float change(int left,int right) {
+    int activeCount=int(counter[5]);
+    bool l=left>0 && left<=activeCount, r=right<=activeCount;
+    if(l && r) return p[left]-p[right];
+    if(l) return p[left]*freeWeight(left);
+    if(r) return -p[right]*freeWeight(right);
+    return 0.;
+}
+void main(){
+    int id=int(gl_GlobalInvocationID.x)+1;
+    if(id>int(counter[5]+counter[6])) return;
+    int k=nodes[id].key;
+    int a=int(faces[id].velocity.w);
+    vec3 v=faces[id].velocity.xyz;
+    if((a&1)!=0) v.x+=change(addresses[k-1],id);
+    if((a&2)!=0) v.y+=change(addresses[k-dims.x],id);
+    if((a&4)!=0) v.z+=change(addresses[k-dims.x*dims.y],id);
+    // Pack the difference for FLIP together with the small PIC contribution.
+    // The reconstruction reuses two spent face weights. Newly allocated
+    // halo nodes have these fields cleared by initializeNode as well.
+    nodes[id].x.y=0;
+    nodes[id].z.y=0;
+    faces[id].velocity=vec4(v-flipRatio*faces[id].original.xyz,faces[id].original.w);
+    faces[id].original.xyz=v;
+}

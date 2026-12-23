@@ -1,0 +1,28 @@
+void main(){
+    uint id=gl_GlobalInvocationID.x+1u;
+    if(id>counter[5]+counter[6]) return;
+    Node a=nodes[id];
+    vec3 vel=vec3(a.x.x,a.y.x,a.z.x)/max(vec3(1.),vec3(a.x.y,a.y.y,a.z.y));
+    ivec3 q=coordinates(a.key);
+    bool blocked=solidGrid(q);
+    vec3 open=vec3(1.);
+    if(blocked) open=vec3(0.);
+    else {
+        if(solidGrid(q-ivec3(1,0,0))) open.x=0.;
+        if(solidGrid(q-ivec3(0,1,0))) open.y=0.;
+        if(solidGrid(q-ivec3(0,0,1))) open.z=0.;
+    }
+    faces[id].velocity=vec4(vel*open,open.x+2.*open.y+4.*open.z);
+    faces[id].original=vec4(vel,float(a.mass)/fixedScale);
+    if(id<=counter[5]) {
+        int occupants=eq[id].r;
+        p[id]=float(eq[id].l)/(2048.*float(max(1,occupants)));
+        // Accumulate real occupants in the first cell above each floor.
+        // Walls, water in flight and the next storey must stay separate.
+        q-=2;
+        if(q.y%res==0 && !blocked && open.y==0.) {
+            ivec2 xz=(q.xz*4+2)/res;
+            atomicAdd(groundMass[bedKey(xz,q.y/res)],uint(min(occupants,12)));
+        }
+    }
+}

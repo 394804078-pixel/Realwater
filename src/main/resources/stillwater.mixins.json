@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "dev.stillwater.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "BucketMixin",
+    "ExplosionMixin",
+    "WindowMixin",
+    "FluidMeshMixin",
+    "WorldRendererMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

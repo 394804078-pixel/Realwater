@@ -1,0 +1,46 @@
+// Smooth along the interface using shared vertices. Alternate buffers so
+// every thread uses the same iteration. Keep opposing sides of sheets apart.
+uniform int pass;
+void readVertex(int id,out vec3 pos,out vec3 normal){
+    if((pass&1)==0) {
+        pos=faces[id].velocity.xyz;
+        normal=faces[id].original.xyz;
+    } else {
+        pos=intBitsToFloat(ivec3(nodes[id].x,nodes[id].y.x));
+        normal=intBitsToFloat(ivec3(nodes[id].y.y,nodes[id].z));
+    }
+}
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=counter[28]) return;
+    int id=int(p[i]), k=nodes[id].key;
+    vec3 position,normal;
+    readVertex(id,position,normal);
+    vec3 dp=vec3(0.), nn=vec3(0.);
+    float weight=0.;
+    for(int j=0;j<6;j++){
+        int step=j<2 ? 1 : j<4 ? dims.x : dims.x*dims.y;
+        int other=addresses[k+((j&1)==0 ? step : -step)];
+        if(other<=0 || nodes[other].mass==0) continue;
+        vec3 point,direction;
+        readVertex(other,point,direction);
+        float w=smoothstep(-.64,.48,dot(normal,direction));
+        weight+=w;
+        dp+=w*(point-position);
+        nn+=w*direction;
+    }
+    float a=1./max(1.,weight);
+    vec3 newN=normalize(normal+.98*a*nn);
+    vec3 change=dp*a;
+    float smoothFactor=pass<2 ? .48 : .25;
+    // Distribute vertices tangentially. Limit contraction of very thin tips.
+    vec3 newP=position+smoothFactor*(change-.26*dot(change,newN)*newN);
+    if((pass&1)==0) {
+        nodes[id].x=floatBitsToInt(newP.xy);
+        nodes[id].y=floatBitsToInt(vec2(newP.z,newN.x));
+        nodes[id].z=floatBitsToInt(newN.yz);
+    } else {
+        faces[id].velocity.xyz=newP;
+        faces[id].original.xyz=newN;
+    }
+}

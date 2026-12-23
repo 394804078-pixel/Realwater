@@ -1,0 +1,20 @@
+uniform int spawn;
+void main(){
+    if(gl_GlobalInvocationID.x!=0u) return;
+    uint oldCount=counter[0];
+    counter[4]=oldCount;
+    counter[0]=0u; counter[1]=1u; counter[2]=0u; counter[3]=0u;
+    counter[5]=0u; counter[6]=0u;
+    counter[8]=min(uint(capacity),oldCount+uint(spawn));
+    counter[9]=0u;
+    for(int i=12; i<24; i++) counter[i]=1u;
+    counter[12]=max(1u,(counter[8]+127u)/128u);
+    counter[15]=0u;
+    counter[18]=0u;
+    counter[21]=0u;
+    counter[24]=0u; counter[25]=1u; counter[26]=0u; counter[27]=0u;
+    counter[28]=0u; counter[29]=0u;
+    counter[30]=0u; counter[31]=1u; counter[32]=1u;
+    p[0]=0.;
+    faces[0]=Faces(vec4(0),vec4(0));
+}

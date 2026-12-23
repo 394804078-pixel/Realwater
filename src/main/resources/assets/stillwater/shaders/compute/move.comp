@@ -1,0 +1,128 @@
+uniform int mode;  // 0 no inlet, 1 jet, 2 block of liquid
+uniform ivec3 seedSize;
+uniform vec3 seedPosition;
+uniform float flux;
+uniform uint tick;
+uniform vec4 blast; // xyz impulse centre, w magnitude
+uniform float reach;
+uniform vec4 drain;
+uniform vec3 body;
+uniform vec3 bodyRadius;
+uniform vec3 bodyVelocity;
+
+bool unstick(inout vec3 x) {
+    if (!solidPoint(x)) return true;
+    for (int j=1; j<=9; j++) {
+        float d=float(j)/3.;
+        for(int k=0;k<6;k++) {
+            vec3 test=x;
+            test[(k+1)%3] += k<3 ? d : -d;
+            if(!outside(test) && !solidPoint(test)) { x=test; return true; }
+        }
+    }
+    return false;
+}
+
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=counter[8]) return;
+    float radius=.227/float(res);
+    vec3 a,v;
+    float pressureSeed=0.;
+    float bubbles=0.;
+    uint rnd=i+tick*89323u;
+    if(i<counter[4]){
+        a=src[i].pos.xyz;
+        v=src[i].velocity.xyz;
+        pressureSeed=src[i].velocity.w;
+        // Air travels with each droplet through sorting and decays in time.
+        bubbles=src[i].pos.w*exp(-dt*4.3);
+    } else {
+        uint j=i-counter[4];
+        vec3 noise=vec3(rng(rnd),rng(rnd+1657u),rng(rnd+64949u));
+        if(mode==2){
+            int q=int(j);
+            ivec3 ijk=ivec3(q%seedSize.x, q/(seedSize.x*seedSize.z), (q/seedSize.x)%seedSize.z);
+            a=seedPosition+(vec3(ijk)+.5+.11*noise)/float(res*2);
+            v=vec3(0);
+        }else{
+            // Stratify across the rounded square mouth of a block. A new
+            // layer ends flush with the mouth after this step's advection.
+            vec2 delta=fract(float(j)*vec2(.754877666,.569840296)+vec2(rng(tick),rng(tick+347u)))-.5;
+            delta*=1.-.105*pow(abs(delta.yx)*2.,vec2(6.));
+            float speed=clamp(flux/1.15,2.,17.);
+            a=seedPosition+vec3(delta.x,(.5+noise.y)*speed*dt,delta.y);
+            v=vec3(.35*noise.x,-speed*(.99+.02*noise.y),.35*noise.z);
+        }
+        if(outside(a) || solidPoint(a)) return;
+    }
+    if(drain.w>0. && distance(a,drain.xyz)<drain.w) return;
+    if(!unstick(a)) { atomicAdd(counter[7],1u); return; }
+    if(blast.w>0.) {
+        vec3 diff=a-blast.xyz;
+        float d=sqrt(dot(diff,diff)+.025);
+        // Coherent shear on the pressure front. Each axis depends on the
+        // other two coordinates: the perturbation has zero divergence before
+        // weighting, so it folds the plume without expanding the bulk.
+        float force=blast.w*max(0.,1.-d/reach);
+        vec3 phase=diff*clamp(5.5/reach,.6,1.5);
+        vec3 roll=sin(4.7*phase.yzx+3.25*phase.zxy+vec3(.75,1.73,2.74))
+                +.61*sin(7.3*phase.zxy-5.36*phase.yzx+vec3(.4,1.2,2.5))
+                +.36*cos(13.6*phase.yzx+8.7*phase.zxy);
+        float energetic=smoothstep(4.,17.,blast.w);
+        vec3 kick=vec3(.69,.30,.69)*diff/d+vec3(0.,.78,0.);
+        kick+=mix(.032,.235,energetic)*roll+vec3(.10*rng(rnd),.055*rng(rnd+1u),.10*rng(rnd+2u));
+        vec3 impulse=force*kick;
+        // Bound the jet's leading edge so a blast does not clip straight
+        // through the top of the local simulation volume.
+        v+=impulse*min(1.,.84*blast.w/max(.001,length(impulse)));
+    }
+    if(bodyRadius.x>0.) {
+        vec3 q=(a-body)/bodyRadius;
+        float d=length(q);
+        if(d<1.) v+=q/max(d,.05)*(1.-d)*(5.5+min(10.,abs(bodyVelocity.y)))+.42*(bodyVelocity-v);
+    }
+    // last.xyz is the transport correction from the previous grid. Start
+    // new particles and impulsive events on their actual launch velocity.
+    vec3 slip=i<counter[4] && blast.w==0. ? src[i].last.xyz : vec3(0.);
+    v*=min(1.,31./max(.0001,length(v)));
+    vec3 u=v+slip;
+    int steps=1+int(max(abs(u.x),max(abs(u.y),abs(u.z)))*dt*6.);
+    float sub=dt/float(steps);
+    for(int k=0;k<steps;k++){
+        for(int j=0;j<3;j++){
+            float candidate=a[j]+sub*u[j];
+            vec3 test=a;
+            test[j]=candidate+sign(u[j])*radius;
+            if(solidPoint(test)) {
+                bubbles=max(bubbles,.60*smoothstep(4.2,10.5,abs(v[j])));
+                float wall=(floor(a[j]*3.)+(u[j]>0.?1.:0.))/3.;
+                candidate=wall-sign(u[j])*radius;
+                u[j]=0.;
+                // Stop transport at contact, but give the projection the
+                // incoming normal momentum to redirect along the wall.
+                if(j!=1) v[j]*=.68;
+                else if(v[j]<0.) v.xz*=.978;
+            }
+            a[j]=candidate;
+        }
+    }
+    if(outside(a)||any(isnan(a))) { atomicAdd(counter[7],1u); return; }
+    // Advect with the projected velocity. Applying gravity before advection
+    // would move even a perfectly balanced column downward by g*dt*dt.
+    v.y-=g*dt;
+    uint idx=atomicAdd(counter[0],1u);
+    if((idx&127u)==0u) atomicAdd(counter[15],1u);
+    uint localRank=atomicAdd(tileCount[tileOf(a)],1u);
+    int k=gridKey(a);
+    bool first=atomicCompSwap(addresses[k],0,-1)==0;
+    // Transport a crest's remaining free-flight time through the sort.
+    float flight=i<counter[4] ? max(0.,src[i].last.w-dt) : 0.;
+    dst[idx]=Drop(vec4(flight,0.,0.,float(localRank)),vec4(a,bubbles),vec4(v,pressureSeed));
+    if(first) {
+        uint slot=atomicAdd(counter[5],1u);
+        if((slot&127u)==0u) atomicAdd(counter[18],1u);
+        initializeNode(int(slot+1u),k);
+        eq[slot+1u].l=0; eq[slot+1u].r=0;
+    }
+}

@@ -1,0 +1,104 @@
+// Surface nets: one shared vertex per crossing cube, one consistently
+// wound quad per sign-changing lattice edge. Reject isolated sub-cell dust.
+const float ISO=1.62;
+uniform float flowTime;
+
+void impactWave(inout vec3 pos,inout vec3 normal,inout float speed){
+    int y=int(floor(pos.y));
+    if(y<1 || y>=24 || normal.y<.18) return;
+    float depth=pos.y-float(y);
+    float coupling=smoothstep(.18,.78,normal.y)*smoothstep(.006,.052,depth)
+                  *(1.-smoothstep(.66,.96,depth));
+    if(coupling<=0.) return;
+    vec2 grid=clamp(pos.xz*4.-.5,vec2(0.),vec2(126.999));
+    int i=waveOffset+bedKey(ivec2(grid),y);
+    vec2 t=fract(grid);
+    vec2 a=wave[i], b=wave[i+1], c=wave[i+128], d=wave[i+129];
+    vec2 value=mix(mix(a,b,t.x),mix(c,d,t.x),t.y);
+    vec2 slope=4.*vec2(mix(b.x-a.x,d.x-c.x,t.y),mix(c.x-a.x,d.x-b.x,t.x));
+    pos.y+=coupling*max(-.48*depth,value.x);
+    speed+=coupling*normal.y*value.y;
+    normal=normalize(normal-coupling*normal.y*vec3(slope.x,0.,slope.y));
+}
+
+void quad(int k,int i,int j,bool outward) {
+    uvec4 corners=uvec4(addresses[k],addresses[k-i],addresses[k-i-j],addresses[k-j]);
+    if(any(equal(corners,uvec4(0)))) return;
+    uint slot=atomicAdd(counter[24],6u)/6u;
+    if(slot>=uint(capacity)*3u){
+        atomicMin(counter[24],uint(capacity)*18u);
+        atomicOr(counter[29],2u);
+        return;
+    }
+    quads[slot]=outward ? corners : corners.wzyx;
+}
+void main(){
+    int id=int(gl_GlobalInvocationID.x)+1;
+    if(id>min(int(counter[5]+counter[6]),min(4*capacity,8388480))) return;
+    int k=nodes[id].key;
+    int dy=dims.x,dz=dy*dims.y;
+    float f[8];
+    float change=0.;
+    float bubbles=0.,wet=0.;
+    int mask=0;
+    for(int j=0;j<8;j++){
+        int other=addresses[k+key(ivec3(j&1,(j>>1)&1,j>>2))];
+        f[j]=(other>0 ? intBitsToFloat(nodes[other].x.x) : 0.)-ISO;
+        if(other>0) {
+            change+=intBitsToFloat(nodes[other].z.x);
+            float weight=clamp((f[j]+ISO)*.8,0.,1.);
+            bubbles+=intBitsToFloat(nodes[other].z.y)*weight;
+            wet+=weight;
+        }
+        if(f[j]>0.) mask|=1<<j;
+    }
+    nodes[id].mass=0;
+    if(mask==0 || mask==255) return;
+    vec3 accum=vec3(0.);
+    float n=0.;
+    for(int i=0;i<8;i++){
+        for(int axis=0;axis<3;axis++){
+            int other=i|(1<<axis);
+            if((f[i]>0.)==(f[other]>0.)) continue;
+            vec3 edge=vec3(i&1,(i>>1)&1,i>>2);
+            edge[axis]=clamp(f[i]/(f[i]-f[other]),.015,.985);
+            accum+=edge;
+            n+=1.;
+        }
+    }
+    vec3 local=accum/max(n,1.);
+    vec3 position=(vec3(coordinates(k)-2)+local)/float(res);
+    vec3 normal=vec3((f[0]+f[2]+f[4]+f[6])-(f[1]+f[3]+f[5]+f[7]),
+                     (f[0]+f[1]+f[4]+f[5])-(f[2]+f[3]+f[6]+f[7]),
+                     (f[0]+f[1]+f[2]+f[3])-(f[4]+f[5]+f[6]+f[7]));
+    float magnitude=length(normal);
+    normal=magnitude>.00001 ? normal/magnitude : vec3(0.,1.,0.);
+    vec3 v=vec3(intBitsToFloat(nodes[id].x.y),intBitsToFloat(nodes[id].y));
+    // Track displacement of the actual surface instead of velocity through it.
+    float speed=clamp(change*.5/max(3.,magnitude),-.52,.52)/(max(.0001,dt)*float(res));
+    impactWave(position,normal,speed);
+    float foam=bubbles/max(.4,wet);
+    foam=max(foam,.16*smoothstep(4.,14.,length(v))*smoothstep(1.5,7.,abs(dot(v,normal))));
+    // Fine slope detail only on moving, upward-facing sheets. Anchor phase
+    // to the simulation (including pause and slow motion), never to frames.
+    float flow=smoothstep(.24,2.7,length(v))*smoothstep(.45,.96,normal.y);
+    if(flow>0.) {
+        float t=flowTime*(6.28318530718/256.);
+        vec2 s=position.xz;
+        vec2 bend=vec2(sin(dot(s,vec2(1.81,.87))-t*100.),
+                       sin(dot(s,vec2(-.97,2.19))-t*115.));
+        s+=.124*bend;
+        vec2 slopes=vec2(.030,.013)*cos(dot(s,vec2(6.52,2.83))-t*358.)
+                   +vec2(-.010,.026)*cos(dot(s,vec2(-3.6,9.55))-t*437.)
+                   +vec2(.016,-.013)*cos(dot(s,vec2(11.4,-9.2))-t*558.);
+        normal=normalize(normal+flow*vec3(slopes.x,0.,slopes.y));
+    }
+    faces[id]=Faces(vec4(position,foam),vec4(normal,speed));
+    nodes[id].mass=1;
+    uint activeID=atomicAdd(counter[28],1u);
+    p[activeID]=float(id);
+    if((activeID&127u)==0u) atomicAdd(counter[30],1u);
+    if((f[0]>0.)!=(f[1]>0.)) quad(k,dy,dz,f[0]>0.);
+    if((f[0]>0.)!=(f[2]>0.)) quad(k,dz,1,f[0]>0.);
+    if((f[0]>0.)!=(f[4]>0.)) quad(k,1,dy,f[0]>0.);
+}

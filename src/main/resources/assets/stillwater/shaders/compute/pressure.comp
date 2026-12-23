@@ -1,0 +1,11 @@
+uniform float parity;
+// Red-black SOR, pressure represented as velocity change per face.
+void main(){
+    int id=int(gl_GlobalInvocationID.x)+1;
+    if(id>int(counter[5])) return;
+    Equation e=eq[id];
+    if(e.inv*parity<=0.) return;
+    float sum=p[e.l]+p[e.r]+p[e.b]+p[e.t]+p[e.n]+p[e.f];
+    float target=(sum+e.rhs)*abs(e.inv);
+    p[id]+=1.70*(target-p[id]);
+}

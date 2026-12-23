@@ -1,0 +1,30 @@
+int fluid(int k){
+    int a=addresses[k];
+    return a<=int(counter[5]) ? a : 0;
+}
+void main(){
+    int id=int(gl_GlobalInvocationID.x)+1;
+    if(id>int(counter[5])) return;
+    int k=nodes[id].key;
+    int y=dims.x,z=dims.x*dims.y;
+    int xp=addresses[k+1], yp=addresses[k+y], zp=addresses[k+z];
+    int a=int(faces[id].velocity.w);
+    int count=bitCount(a) + (int(faces[xp].velocity.w)&1)
+                         + ((int(faces[yp].velocity.w)>>1)&1) + ((int(faces[zp].velocity.w)>>2)&1);
+    vec3 div=vec3(faces[xp].velocity.x,faces[yp].velocity.y,faces[zp].velocity.z)-faces[id].velocity.xyz;
+    float over=max(0.,faces[id].original.w-7.8);
+    float bias=min(4.,over*.045/(dt*float(res)));
+    ivec3 xyz=coordinates(k);
+    float signRB=((xyz.x+xyz.y+xyz.z)&1)==0 ? 1. : -1.;
+    // Neighbour coefficients across a solid face must be zero, including
+    // cells straddling a thin door whose centre is snapped to the wall.
+    int l=(a&1)!=0 ? fluid(k-1) : 0;
+    int r=(int(faces[xp].velocity.w)&1)!=0 ? fluid(k+1) : 0;
+    int b=(a&2)!=0 ? fluid(k-y) : 0;
+    int t=(int(faces[yp].velocity.w)&2)!=0 ? fluid(k+y) : 0;
+    int n=(a&4)!=0 ? fluid(k-z) : 0;
+    int f=(int(faces[zp].velocity.w)&4)!=0 ? fluid(k+z) : 0;
+    int wet=int(l!=0)+int(r!=0)+int(b!=0)+int(t!=0)+int(n!=0)+int(f!=0);
+    float diagonal=float(wet)+float(count-wet)*freeWeight(id);
+    eq[id]=Equation(l,r,b,t,n,f,bias-div.x-div.y-div.z,count==0 ? 0. : signRB/diagonal);
+}

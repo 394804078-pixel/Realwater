@@ -1,0 +1,13 @@
+void main() {
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=counter[0]) return;
+    Drop d=dst[i];
+    uint k=tileOffset[tileOf(d.pos.xyz)]+uint(d.last.w);
+    d.last.w=d.last.x;
+    // Use the mean pressure of the occupants. Letting the first particle
+    // winning a GPU atomic race choose the warm start creates visible noise.
+    int owner=addresses[gridKey(d.pos.xyz)];
+    atomicAdd(eq[owner].l,int(d.velocity.w*2048.+.5));
+    atomicAdd(eq[owner].r,1);
+    src[k]=d;
+}

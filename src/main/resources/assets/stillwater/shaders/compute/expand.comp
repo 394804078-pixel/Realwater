@@ -1,0 +1,16 @@
+// Only fluid cells and their three positive neighbours are necessary
+// to represent both faces of each staggered velocity component.
+void air(int k) {
+    if(atomicCompSwap(addresses[k],0,-1)==0){
+        uint id=counter[5]+atomicAdd(counter[6],1u)+1u;
+        initializeNode(int(id),k);
+        atomicMax(counter[21],(id+127u)/128u);
+    }
+}
+void main(){
+    uint idx=gl_GlobalInvocationID.x+1u;
+    if(idx>counter[5]) return;
+    if(idx==1u) atomicMax(counter[21],counter[18]);
+    int k=nodes[idx].key;
+    air(k+1); air(k+dims.x); air(k+dims.x*dims.y);
+}

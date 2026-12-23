@@ -1,0 +1,34 @@
+// Trilinear particle-to-grid transfer at the offsets of the three MAC faces.
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=counter[0]) return;
+    vec3 center=dst[i].pos.xyz*res+1.5;
+    vec3 f=fract(center);
+    vec3 g=fract(center+.5);
+    ivec3 add=ivec3(f+.5)*ivec3(1,dims.x,dims.x*dims.y);
+    vec3 v=dst[i].velocity.xyz;
+    int k=key(ivec3(center));
+    for(int j=0;j<8;j++){
+        ivec3 off=ivec3(j&1,(j>>1)&1,j>>2);
+        int base=k+key(off);
+        bvec3 high=greaterThan(off,ivec3(0));
+        vec3 a=mix(1.-f,f,high);
+        vec3 b=mix(1.-g,g,high);
+        vec3 weight=b*a.yzx*a.zxy*fixedScale;
+        int ix=addresses[base+add.x], iy=addresses[base+add.y], iz=addresses[base+add.z];
+        int m=addresses[base];
+        if(m!=0 && m<=int(counter[5])) atomicAdd(nodes[m].mass,int(a.x*a.y*a.z*fixedScale+.5));
+        if(ix!=0){
+            atomicAdd(nodes[ix].x.x,int(round(weight.x*v.x)));
+            atomicAdd(nodes[ix].x.y,int(weight.x+.5));
+        }
+        if(iy!=0){
+            atomicAdd(nodes[iy].y.x,int(round(weight.y*v.y)));
+            atomicAdd(nodes[iy].y.y,int(weight.y+.5));
+        }
+        if(iz!=0){
+            atomicAdd(nodes[iz].z.x,int(round(weight.z*v.z)));
+            atomicAdd(nodes[iz].z.y,int(weight.z+.5));
+        }
+    }
+}

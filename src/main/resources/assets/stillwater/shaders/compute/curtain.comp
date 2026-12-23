@@ -1,0 +1,42 @@
+// Reconstruct the thin accelerating part of a free sheet in its own
+// tangent plane. This is a second density estimate, never simulation mass.
+void main(){
+    int id=int(gl_GlobalInvocationID.x)+1;
+    if(id>int(counter[5])) return;
+    int k=nodes[id].key;
+    ivec3 q=coordinates(k);
+    vec3 v=faces[id].original.xyz;
+    float falling=fallWeight(q,v);
+    if(falling<=0.) return;
+    // Shift the kernel toward the centre of the local surface distribution.
+    // Sampling the eight shared corners avoids rounding to voxel centres.
+    vec3 moment=vec3(0.);
+    float mass=0.;
+    for(int j=0;j<8;j++){
+        ivec3 d=ivec3(j&1,(j>>1)&1,j>>2);
+        int n=addresses[k+key(d)];
+        if(n<=0) continue;
+        float m=min(8.,float(nodes[n].mass)/fixedScale);
+        mass+=m;
+        moment+=m*(vec3(d)-.5);
+    }
+    if(mass<.65) return;
+    vec3 center=.5+.76*moment/mass;
+    vec3 t=normalize(v);
+    // The width follows the horizontal span across the brink. The kernel
+    // is narrow across the nappe and longer along its local trajectory.
+    vec3 span=vec3(-t.z,0.,t.x);
+    span*=inversesqrt(dot(span,span)+.028);
+    float weight=falling*min(2.1,faces[id].velocity.w)*.68;
+    for(int z=-1;z<=2;z++) for(int y=-1;y<=2;y++) for(int x=-1;x<=2;x++){
+        ivec3 d=ivec3(x,y,z);
+        vec3 r=vec3(d)-center;
+        float along=dot(r,t),across=dot(r,span);
+        float r2=1.23*dot(r,r)-.96*along*along-.81*across*across;
+        if(r2>=3.65) continue;
+        int n=addresses[k+key(d)];
+        if(n<=0) continue;
+        float kernel=max(0.,exp(-r2)-.026);
+        atomicAdd(nodes[n].x.y,int(round(fixedScale*weight*kernel)));
+    }
+}

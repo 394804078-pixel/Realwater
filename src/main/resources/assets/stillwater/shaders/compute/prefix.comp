@@ -1,0 +1,23 @@
+shared uint offsets[128];
+shared uint base;
+void main() {
+    uint i=gl_GlobalInvocationID.x;
+    uint j=gl_LocalInvocationIndex;
+    uint n=tileCount[i];
+    tileCount[i]=0u;
+    groundMass[i]=0u;
+    groundMass[i+TILES]=0u;
+    impactLoad[i]=0u;
+    impactLoad[i+TILES]=0u;
+    offsets[j]=n;
+    barrier();
+    for(uint k=1u;k<128u;k<<=1u) {
+        uint v=j>=k ? offsets[j-k] : 0u;
+        barrier();
+        offsets[j]+=v;
+        barrier();
+    }
+    if(j==127u) base=atomicAdd(counter[9],offsets[j]);
+    barrier();
+    tileOffset[i]=base+(offsets[j]-n);
+}

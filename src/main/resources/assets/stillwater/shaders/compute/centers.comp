@@ -1,0 +1,11 @@
+// Reconstruct the collocated transport field from the solenoidal MAC grid.
+void main(){
+    int id=int(gl_GlobalInvocationID.x)+1;
+    if(id>int(counter[5])) return;
+    int k=nodes[id].key;
+    vec3 plus=vec3(faces[addresses[k+1]].original.x,
+                   faces[addresses[k+dims.x]].original.y,
+                   faces[addresses[k+dims.x*dims.y]].original.z);
+    ivec3 v=floatBitsToInt(.5*(faces[id].original.xyz+plus));
+    eq[id].l=v.x; eq[id].r=v.y; eq[id].b=v.z;
+}

@@ -1,0 +1,21 @@
+// Add a one-cell halo to the sparse MAC domain. It belongs to the
+// reconstruction only and is discarded before the next projection.
+void main(){
+    uint id=gl_GlobalInvocationID.x+1u;
+    if(id>counter[5]) return;
+    int origin=nodes[id].key;
+    nodes[id].mass=0;
+    int r=fallWeight(coordinates(origin),faces[id].original.xyz)>0. ? 2 : 1;
+    for(int z=-r;z<=r;z++) for(int y=-r;y<=r;y++) for(int x=-r;x<=r;x++) {
+        int k=origin+key(ivec3(x,y,z));
+        if(addresses[k]!=0 || atomicCompSwap(addresses[k],0,-1)!=0) continue;
+        uint n=counter[5]+atomicAdd(counter[6],1u)+1u;
+        if(n>min(4u*uint(capacity),8388480u)) {
+            atomicOr(counter[29],1u);
+            atomicExchange(addresses[k],0);
+        } else {
+            initializeNode(int(n),k);
+            atomicMax(counter[21],(n+127u)/128u);
+        }
+    }
+}

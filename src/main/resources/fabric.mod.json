@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "stillwater",
+  "version": "${version}",
+  "name": "Stillwater",
+  "icon": "assets/stillwater/icon.png",
+  "description": "Particle water with three-dimensional FLIP dynamics, terrain collisions, splashes and real-time refraction.",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.stillwater.Stillwater"]
+  },
+  "mixins": ["stillwater.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16.14",
+    "fabric-api": "*",
+    "minecraft": "1.21.1",
+    "java": ">=21"
+  },
+  "breaks": {
+    "sodium": "*",
+    "iris": "*"
+  }
+}

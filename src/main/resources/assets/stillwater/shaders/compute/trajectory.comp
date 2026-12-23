@@ -1,0 +1,51 @@
+// Cache the one-step flow map on the sparse liquid grid. All particles in
+// the same neighbourhood share its four Runge-Kutta stages. The evolving
+// FLIP momentum remains separate from this transport velocity.
+vec3 flow(int j) {
+    return intBitsToFloat(ivec3(eq[j].l,eq[j].r,eq[j].b));
+}
+vec3 sampleFlow(vec3 x,vec3 fallback) {
+    if(any(lessThan(x,vec3(1.))) || any(greaterThan(x,vec3(dims-2)))) return fallback;
+    int k=key(ivec3(x));
+    vec3 f=fract(x),v=vec3(0.);
+    float w=0.;
+    for(int j=0;j<8;j++){
+        ivec3 off=ivec3(j&1,(j>>1)&1,j>>2);
+        int cell=addresses[k+key(off)];
+        if(cell<=0 || cell>int(counter[5])) continue;
+        vec3 a=mix(1.-f,f,greaterThan(off,ivec3(0)));
+        float local=a.x*a.y*a.z;
+        v+=flow(cell)*local;
+        w+=local;
+    }
+    // Extrapolate into air from the last valid sample, keeping the speed
+    // of free jets where no downstream velocity exists yet.
+    return mix(fallback,v/max(w,.001),smoothstep(.09,.55,w));
+}
+void main(){
+    int id=int(gl_GlobalInvocationID.x)+1;
+    if(id>int(counter[5])) return;
+    vec3 a=flow(id);
+    float h=dt*float(res);
+    float travel=h*length(a);
+    vec3 avg=a;
+    if(travel>.09) {
+        // CFL subdivision applies to the local trajectory only. Slow cells
+        // do not pay for a second full-domain pressure projection.
+        int steps=clamp(int(ceil(travel/1.8)),1,3);
+        float sub=h/float(steps);
+        vec3 x=vec3(coordinates(nodes[id].key));
+        vec3 k1=a,total=vec3(0.);
+        for(int j=0;j<steps;++j) {
+            vec3 b=sampleFlow(x+.5*sub*k1,k1);
+            vec3 c=sampleFlow(x+.5*sub*b,b);
+            vec3 d=sampleFlow(x+sub*c,c);
+            vec3 velocity=(k1+2.*(b+c)+d)/6.;
+            total+=velocity;
+            x+=sub*velocity;
+            if(j+1<steps) k1=sampleFlow(x,d);
+        }
+        avg=mix(a,total/float(steps),smoothstep(.09,.27,travel));
+    }
+    faces[id].original.xyz=avg;
+}

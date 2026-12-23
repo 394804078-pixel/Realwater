@@ -1,0 +1,53 @@
+// A sub-cell water sheet can be physically continuous while most of the
+// 3D sample points have too little mass to pass the free-air isovalue.
+// Filter the actual contact column on its own supporting block level.
+bool bedAt(ivec2 xz,int y){
+    if(y<1 || any(lessThan(xz,ivec2(0))) || any(greaterThanEqual(xz,ivec2(128)))) return false;
+    ivec2 q=(xz*6+3)/8;
+    return solidVoxel(ivec3(q.x,3*y-1,q.y)) && !solidVoxel(ivec3(q.x,3*y,q.y));
+}
+void reserveCell(int k){
+    if(addresses[k]!=0 || atomicCompSwap(addresses[k],0,-1)!=0) return;
+    uint id=counter[5]+atomicAdd(counter[6],1u)+1u;
+    if(id>min(4u*uint(capacity),8388480u)){
+        atomicExchange(addresses[k],0);
+        return;
+    }
+    initializeNode(int(id),k);
+    atomicMax(counter[21],(id+127u)/128u);
+}
+void main(){
+    int i=int(gl_GlobalInvocationID.x);
+    ivec2 xz=ivec2(i&127,(i>>7)&127);
+    int y=i>>14;
+    if(!bedAt(xz,y)){film[i]=0.;return;}
+    const float taps[5]=float[5](1.,4.,6.,4.,1.);
+    float amount=0.;
+    float scale=2./float(res*res);
+    for(int j=-2;j<=2;++j) for(int k=-2;k<=2;++k){
+        ivec2 q=xz+ivec2(j,k);
+        if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,ivec2(128)))) continue;
+        uint m=groundMass[bedKey(q,y)];
+        if(m==0u) continue;
+        if((abs(j)==2||abs(k)==2) && !bedAt(xz+ivec2(j,k)/2,y)) continue;
+        amount+=taps[j+2]*taps[k+2]*min(1.1,float(m)*scale);
+    }
+    amount*=1./256.;
+    // Faster on arrival than on drainage. Dry ground loses the entire
+    // signal within a few frames, even if reconstruction skips a step.
+    float previous=film[i];
+    float rate=amount>=previous ? 73. : amount==0. ? 32. : 14.;
+    float h=mix(previous,amount,1.-exp(-rate*dt));
+    film[i]=h>.001 ? h : 0.;
+    if(h<.015 || counter[5]+counter[6]>=min(4u*uint(capacity),8388480u)) return;
+
+    // A positive lattice knot requires all eight surrounding dual cells,
+    // including the ring belonging to an otherwise empty neighbouring tile.
+    ivec2 lo=max(ivec2(0),xz*res/4-1);
+    ivec2 hi=min(ivec2(32*res-1),((xz+1)*res+3)/4);
+    for(int z=lo.y;z<=hi.y;z++) for(int x=lo.x;x<=hi.x;x++){
+        int k=key(ivec3(x,y*res,z)+2);
+        reserveCell(k);
+        reserveCell(k-dims.x);
+    }
+}

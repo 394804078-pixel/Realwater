@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "stillwater-testscene",
+  "version": "1.0.0",
+  "name": "Stillwater development scene",
+  "environment": "client",
+  "mixins": ["stillwater-testscene.mixins.json"],
+  "entrypoints": {
+    "client": ["dev.stillwater.test.SceneClient"]
+  },
+  "depends": {
+    "fabric-lifecycle-events-v1": "*",
+    "fabric-rendering-v1": "*",
+    "minecraft": "1.21.1"
+  }
+}

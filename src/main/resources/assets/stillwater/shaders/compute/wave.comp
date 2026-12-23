@@ -1,0 +1,28 @@
+// Short gravity waves below the FLIP grid's free-surface accuracy.
+// Momentum flux depresses the impact site and lifts its wet neighbours.
+// The Laplacian of the load has zero integral on each connected pool.
+vec3 sampleBed(int i){
+    vec2 h=wave[BED-waveOffset+i];
+    float load=float(impactLoad[i])/(128.*float(res*res*res));
+    return vec3(h,.31*min(.58,load));
+}
+vec3 neighbour(int i,bool inside,vec3 here) {
+    if(!inside || groundMass[i]==0u) return here;
+    return sampleBed(i);
+}
+void main(){
+    int i=int(gl_GlobalInvocationID.x);
+    int outID=i+waveOffset;
+    if(groundMass[i]==0u) {wave[outID]=vec2(0.); return;}
+    int x=i&127,z=(i>>7)&127;
+    vec3 a=sampleBed(i);
+    vec3 lap=neighbour(i-1,x>0,a)+neighbour(i+1,x<127,a)
+            +neighbour(i-128,z>0,a)+neighbour(i+128,z<127,a)-4.*a;
+    // Symplectic Euler with damping and a bound on c*dt/dx. Grid pitch
+    // is a quarter block. Only wet cells at the same elevation exchange flux.
+    float courant=min(2.65*4.*dt,.43);
+    float speed=(a.y+.043*lap.y+courant*courant*(lap.x+lap.z)/max(.001,dt))*exp(-2.85*dt);
+    float height=clamp(a.x+dt*speed,-.079,.079);
+    if(abs(height)>=.079) speed=0.;
+    wave[outID]=abs(height)+.1*abs(speed)<.000055 ? vec2(0.) : vec2(height,speed);
+}

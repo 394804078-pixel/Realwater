@@ -1,0 +1,4 @@
+void main() {
+    uint id=gl_GlobalInvocationID.x+1u;
+    if(id<=min(counter[5]+counter[6],4u*uint(capacity))) addresses[nodes[id].key]=0;
+}
