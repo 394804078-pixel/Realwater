@@ -1,0 +1,82 @@
+plugins {
+    id 'fabric-loom' version '1.9.2'
+}
+
+version = '1.4.0'
+group = 'dev.stillwater'
+base { archivesName = 'stillwater-1.21.1' }
+
+dependencies {
+    minecraft 'com.mojang:minecraft:1.21.1'
+    mappings 'net.fabricmc:yarn:1.21.1+build.3:v2'
+    modImplementation 'net.fabricmc:fabric-loader:0.16.14'
+    modImplementation 'net.fabricmc.fabric-api:fabric-api:0.116.19+1.21.1'
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') { expand version: project.version }
+}
+
+// A second mod only for the opt-in isolated screenshot run. Never included in the release jar.
+sourceSets {
+    physicsTest {
+        compileClasspath += main.output + main.compileClasspath
+        runtimeClasspath += main.output + main.runtimeClasspath
+    }
+    testscene {
+        compileClasspath += main.output + main.compileClasspath
+        runtimeClasspath += main.output + main.runtimeClasspath
+    }
+}
+tasks.register('physicsTest', JavaExec) {
+    group = 'verification'
+    description = 'Check wave speed, reflection, transport, stability and window continuity.'
+    dependsOn physicsTestClasses
+    classpath = sourceSets.physicsTest.runtimeClasspath
+    mainClass = 'dev.stillwater.physics.RippleGridTest'
+}
+tasks.register('flipTest', JavaExec) {
+    group = 'verification'
+    description = 'Test liquid volume, glass transfers, door seals and explosive impulses.'
+    dependsOn physicsTestClasses
+    classpath = sourceSets.physicsTest.runtimeClasspath
+    mainClass = 'dev.stillwater.liquid.FlipSolverTest'
+}
+check.dependsOn tasks.named('physicsTest'), tasks.named('flipTest')
+tasks.register('gpuFlipTest', JavaExec) {
+    group = 'verification'
+    description = 'Requires desktop GL 4.3. Verify GPU FLIP, volume, bucket, door, impact and glass transfer.'
+    dependsOn physicsTestClasses
+    classpath = sourceSets.physicsTest.runtimeClasspath
+    mainClass = 'dev.stillwater.liquid.GpuFlipTest'
+}
+
+loom {
+    mods {
+        stillwater { sourceSet sourceSets.main }
+        "stillwater-testscene" { sourceSet sourceSets.testscene }
+    }
+    runs {
+        testscene {
+            client()
+            name 'Water preview'
+            source sourceSets.testscene
+            runDir project.hasProperty('verifyLab') ? 'build/artifact-check/build/testscene-run' : 'build/testscene-run'
+            if (project.hasProperty('verifyLab')) vmArg '-Dstillwater.verifyLab=true'
+            vmArg '-Dstillwater.testscene=true'
+            vmArg '-Xmx1800m'
+            if (project.hasProperty('cpuOnly')) vmArg '-Dstillwater.cpu=true'
+            programArgs '--width', project.findProperty('testWidth') ?: '1920', '--height', project.findProperty('testHeight') ?: '1080'
+        }
+    }
+}
